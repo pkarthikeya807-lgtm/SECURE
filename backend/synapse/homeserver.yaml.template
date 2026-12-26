@@ -1,0 +1,169 @@
+# ==============================================================================
+# OUR PRIVATE SPACE — Production Matrix Synapse Homeserver Template
+# ==============================================================================
+# Rendered by `node scripts/generate-secrets.mjs` into backend/synapse/homeserver.yaml
+# Do NOT commit the rendered homeserver.yaml containing real secrets.
+# ==============================================================================
+
+server_name: "${MATRIX_SERVER_NAME}"
+pid_file: /data/homeserver.pid
+public_baseurl: "https://${MATRIX_HOSTNAME}/"
+
+# Only listen on internal Docker network; Caddy terminates HTTPS/TLS.
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: true
+    bind_addresses: ['0.0.0.0']
+    resources:
+      - names: [client]
+        compress: false
+
+# PostgreSQL database (UTF-8, C collation enforced in backend/postgres/init/01-init.sql)
+database:
+  name: psycopg2
+  args:
+    user: "${POSTGRES_USER}"
+    password: "${POSTGRES_PASSWORD}"
+    database: "${POSTGRES_DB}"
+    host: postgres
+    port: 5432
+    cp_min: 5
+    cp_max: 10
+
+# Privacy-safe logging (no tokens, no message contents, no request bodies)
+log_config: "/data/log.config"
+
+# --- Strict Private Isolation & No Federation ---------------------------------
+federation_domain_whitelist: []
+allow_public_rooms_without_auth: false
+allow_public_rooms_over_federation: false
+send_federation: false
+trusted_key_servers: []
+
+# --- Disabled Public Registration & Guest Access ------------------------------
+enable_registration: false
+enable_registration_without_verification: false
+enable_registration_captcha: false
+allow_guest_access: false
+registrations_require_3pid: []
+
+# --- Two-User Guard Module (Server-Side Hard Allowlist) -----------------------
+modules:
+  - module: two_user_guard.TwoUserGuardModule
+    config:
+      allowed_users:
+        - "${ALLOWED_USER_1}"
+        - "${ALLOWED_USER_2}"
+
+# --- Secrets (generated randomly by scripts/generate-secrets.mjs) -------------
+registration_shared_secret: "${SYNAPSE_REGISTRATION_SHARED_SECRET}"
+macaroon_secret_key: "${SYNAPSE_MACAROON_SECRET_KEY}"
+form_secret: "${SYNAPSE_FORM_SECRET}"
+signing_key_path: "/data/${MATRIX_SERVER_NAME}.signing.key"
+
+# --- Authentication & Strong Password Policy ----------------------------------
+password_config:
+  enabled: true
+  localdb_enabled: true
+  pepper: ""
+  policy:
+    enabled: true
+    minimum_length: 14
+    require_digit: true
+    require_symbol: true
+    require_lowercase: true
+    require_uppercase: true
+
+# Disable username/user directory enumeration & profile leaking
+user_directory:
+  enabled: false
+  search_all_users: false
+  prefer_local_users: true
+
+require_auth_for_profile_requests: true
+limit_profile_requests_to_users_who_share_rooms: true
+
+# Disable telemetry/metrics reporting to external servers
+report_stats: false
+suppress_key_server_warning: true
+
+# --- End-to-End Encryption Defaults -------------------------------------------
+encryption_enabled_by_default_for_room_type: all
+
+# --- Authenticated Media Repository (Matrix v1.11+) ---------------------------
+media_store_path: /data/media_store
+max_upload_size: ${MAX_UPLOAD_SIZE_MB}M
+max_image_pixels: 32M
+dynamic_thumbnails: false
+enable_media_repo: true
+enable_authenticated_media: true
+
+# --- Anti-Brute-Force Rate Limiting -------------------------------------------
+rc_login:
+  address:
+    per_second: 0.1
+    burst_count: 5
+  account:
+    per_second: 0.1
+    burst_count: 5
+  failed_attempts:
+    per_second: 0.05
+    burst_count: 3
+
+rc_registration:
+  per_second: 0.01
+  burst_count: 1
+
+rc_message:
+  per_second: 2
+  burst_count: 20
+
+rc_joins:
+  local:
+    per_second: 0.2
+    burst_count: 3
+  remote:
+    per_second: 0.01
+    burst_count: 1
+
+rc_media_create:
+  per_second: 1
+  burst_count: 10
+
+rc_admin_redaction:
+  per_second: 1
+  burst_count: 10
+
+# --- TURN Server (Short-Lived Ephemeral HMAC Credentials) ---------------------
+turn_uris:
+  - "turns:${TURN_HOSTNAME}:5349?transport=tcp"
+  - "turn:${TURN_HOSTNAME}:3478?transport=udp"
+  - "turn:${TURN_HOSTNAME}:3478?transport=tcp"
+turn_shared_secret: "${TURN_SHARED_SECRET}"
+turn_user_lifetime: 1h
+turn_allow_guests: false
+
+# --- MatrixRTC / Element Call (MSC4143 + MSC3266 + MSC4222) -------------------
+experimental_features:
+  msc3266_enabled: true
+  msc4222_enabled: true
+  msc4143_enabled: true
+
+max_event_delay_duration: 24h
+
+matrix_rtc:
+  transports:
+    - type: livekit
+      livekit_service_url: "https://${RTC_HOSTNAME}/livekit/jwt"
+
+# Disable presence broadcasting to anyone outside shared rooms (only 2 users exist)
+presence:
+  enabled: true
+
+# Disable URL preview proxy (prevents server-side SSRF & metadata leaks)
+url_preview_enabled: false
+
+# Clean cache & retention hints
+forget_room_on_leave: false

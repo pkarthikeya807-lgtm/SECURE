@@ -1,0 +1,21 @@
+{
+  "default_server_config": {
+    "m.homeserver": {
+      "base_url": "https://${MATRIX_HOSTNAME}",
+      "server_name": "${MATRIX_SERVER_NAME}"
+    }
+  },
+  "livekit": {
+    "livekit_service_url": "https://${RTC_HOSTNAME}/livekit/jwt"
+  },
+  "features": {
+    "feature_group_calls_disconnect_on_close": true,
+    "feature_use_device_session_member_events": true
+  },
+  "branding": {
+    "auth_header_logo_url": null
+  },
+  "matrix_rtc_session": {
+    "delay_before_sending_leave_event_ms": 0
+  }
+}

@@ -1,0 +1,123 @@
+# ==============================================================================
+# OUR PRIVATE SPACE — Caddy HTTPS Reverse Proxy Template (Production)
+# ==============================================================================
+# Rendered by `node scripts/generate-secrets.mjs` into backend/caddy/Caddyfile
+# Automatically provisions & renews Let's Encrypt TLS certificates.
+# Enforces HTTPS, HSTS, strict CSP, and blocks admin/registration/federation.
+# ==============================================================================
+
+{
+	email ${TLS_ACME_EMAIL}
+	servers {
+		protocols h1 h2 h3
+	}
+}
+
+# Reusable security headers snippet (no third-party analytics or scripts)
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=(), payment=(), usb=(), interest-cohort=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		-Server
+		-X-Powered-By
+	}
+}
+
+# --- 1. Main Private Space Web App (PWA) --------------------------------------
+${SPACE_DOMAIN} {
+	import security_headers
+	encode zstd gzip
+
+	header {
+		X-Frame-Options "DENY"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https://${MATRIX_HOSTNAME} wss://${MATRIX_HOSTNAME} https://${RTC_HOSTNAME} wss://${RTC_HOSTNAME}; frame-src 'self' https://${CALL_HOSTNAME}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+	}
+
+	# Never cache service worker or HTML aggressively so security updates land fast
+	@no_cache path /index.html /sw.js /manifest.webmanifest
+	header @no_cache Cache-Control "no-store, must-revalidate"
+
+	root * /srv/frontend
+	try_files {path} /index.html
+	file_server
+}
+
+# --- 2. Matrix Synapse Homeserver (Client-Server API only; NO Federation) -----
+${MATRIX_HOSTNAME} {
+	import security_headers
+	encode zstd gzip
+
+	header {
+		X-Frame-Options "DENY"
+		Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+	}
+
+	# Hard-block public registration, admin API, and federation externally
+	@blocked_endpoints {
+		path /_matrix/client/*/register*
+		path /_synapse/admin*
+		path /_matrix/federation*
+		path /_matrix/key*
+	}
+	respond @blocked_endpoints 403
+
+	# Matrix well-known client discovery (enables Element Call & Matrix clients)
+	handle /.well-known/matrix/client {
+		header Content-Type "application/json"
+		header Access-Control-Allow-Origin "https://${SPACE_DOMAIN}"
+		respond `{"m.homeserver":{"base_url":"https://${MATRIX_HOSTNAME}"},"org.matrix.msc4143.rtc_foci":[{"type":"livekit","livekit_service_url":"https://${RTC_HOSTNAME}/livekit/jwt"}]}` 200
+	}
+
+	# Restrict CORS to our web app and self-hosted Element Call only (replace Synapse header)
+	@allowed_origin_space header Origin https://${SPACE_DOMAIN}
+	header @allowed_origin_space >Access-Control-Allow-Origin "https://${SPACE_DOMAIN}"
+	@allowed_origin_call header Origin https://${CALL_HOSTNAME}
+	header @allowed_origin_call >Access-Control-Allow-Origin "https://${CALL_HOSTNAME}"
+	header >Vary "Origin"
+
+	# Limit upload body size slightly above MAX_UPLOAD_SIZE_MB to allow ciphertext overhead
+	request_body {
+		max_size 60MB
+	}
+
+	reverse_proxy synapse:8008
+}
+
+# --- 3. MatrixRTC: LiveKit JWT Service + SFU WebSocket ------------------------
+${RTC_HOSTNAME} {
+	import security_headers
+	encode zstd gzip
+
+	# Element Call JWT authorization service
+	handle_path /livekit/jwt/* {
+		reverse_proxy lk-jwt-service:8080
+	}
+
+	# LiveKit SFU signaling WebSocket
+	handle_path /livekit/sfu/* {
+		reverse_proxy livekit:7880 {
+			transport http {
+				versions h2c 1.1
+			}
+		}
+	}
+
+	respond 404
+}
+
+# --- 4. Self-Hosted Element Call (Embedded in Our Private Space iframe) -------
+${CALL_HOSTNAME} {
+	import security_headers
+	encode zstd gzip
+
+	header {
+		# Allow ONLY our main web app to frame Element Call
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://${MATRIX_HOSTNAME} wss://${MATRIX_HOSTNAME} https://${RTC_HOSTNAME} wss://${RTC_HOSTNAME}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors https://${SPACE_DOMAIN}; upgrade-insecure-requests"
+		Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), autoplay=(self)"
+	}
+
+	reverse_proxy element-call:8080
+}

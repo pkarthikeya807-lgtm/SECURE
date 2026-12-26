@@ -1,0 +1,32 @@
+# ==============================================================================
+# OUR PRIVATE SPACE — LiveKit SFU Config Template (MatrixRTC / Element Call)
+# ==============================================================================
+# Rendered by `node scripts/generate-secrets.mjs` into backend/livekit/livekit.yaml
+# ==============================================================================
+
+port: 7880
+bind_ip: 0.0.0.0
+
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50100
+  use_external_ip: true
+  node_ip: "${SERVER_PUBLIC_IP}"
+
+keys:
+  "${LIVEKIT_API_KEY}": "${LIVEKIT_API_SECRET}"
+
+logging:
+  level: warn
+  json: true
+
+# Restrict room capacity for a two-person private space
+limit:
+  num_tracks: 16
+  bytes_per_sec: 0
+
+room:
+  auto_create: false
+  empty_timeout: 300
+  max_participants: 4

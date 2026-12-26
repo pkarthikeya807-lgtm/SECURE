@@ -1,0 +1,155 @@
+# ==============================================================================
+# OUR PRIVATE SPACE — Production Docker Compose Stack
+# ==============================================================================
+# Services:
+#   - postgres       : Hardened PostgreSQL 16 (UTF-8, C collation, internal only)
+#   - synapse        : Self-hosted Matrix Synapse with two_user_guard.py module
+#   - coturn         : TURN relay with ephemeral HMAC credentials (host network)
+#   - livekit        : LiveKit SFU for MatrixRTC / Element Call E2EE calls
+#   - lk-jwt-service : Element Call JWT token issuer for authorised Synapse users
+#   - element-call   : Self-hosted Element Call web widget
+#   - caddy          : HTTPS reverse proxy + static PWA host + security headers
+#
+# Usage:
+#   1. Run `node scripts/generate-secrets.mjs` to generate .env and configs.
+#   2. Build frontend: `cd frontend && npm ci && npm run build`
+#   3. Start stack: `docker compose up -d`
+#   4. Provision exact 2 accounts: `node scripts/provision-users.mjs`
+# ==============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ops-postgres
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  synapse:
+    image: matrixdotorg/synapse:v1.127.1
+    container_name: ops-synapse
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
+      PYTHONPATH: /modules
+      TZ: UTC
+    volumes:
+      - synapse_data:/data
+      - ./backend/synapse/homeserver.yaml:/data/homeserver.yaml:ro
+      - ./backend/synapse/log.config:/data/log.config:ro
+      - ./backend/synapse/two_user_guard.py:/modules/two_user_guard.py:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fSs", "http://localhost:8008/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  coturn:
+    image: coturn/coturn:4.6.3-alpine
+    container_name: ops-coturn
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    network_mode: host
+    volumes:
+      - ./backend/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - coturn_certs:/etc/coturn/certs:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+
+  livekit:
+    image: livekit/livekit-server:v1.8.4
+    container_name: ops-livekit
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: ["--config", "/etc/livekit.yaml"]
+    volumes:
+      - ./backend/livekit/livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "7881:7881/tcp"
+      - "50000-50100:50000-50100/udp"
+    networks:
+      - internal
+
+  lk-jwt-service:
+    image: ghcr.io/element-hq/lk-jwt-service:latest
+    container_name: ops-lk-jwt
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - livekit
+      - synapse
+    environment:
+      LIVEKIT_JWT_BIND: ":8080"
+      LIVEKIT_URL: "wss://${RTC_HOSTNAME:?Set RTC_HOSTNAME in .env}/livekit/sfu"
+      LIVEKIT_KEY: "${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY in .env}"
+      LIVEKIT_SECRET: "${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET in .env}"
+      LIVEKIT_FULL_ACCESS_HOMESERVERS: "${MATRIX_SERVER_NAME:?Set MATRIX_SERVER_NAME in .env}"
+    networks:
+      - internal
+
+  element-call:
+    image: ghcr.io/element-hq/element-call:latest
+    container_name: ops-element-call
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./backend/element-call/config.json:/app/config.json:ro
+    networks:
+      - internal
+
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: ops-caddy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      synapse:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./backend/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./frontend/dist:/srv/frontend:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  synapse_data:
+  caddy_data:
+  caddy_config:
+  coturn_certs:

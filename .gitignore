@@ -1,0 +1,37 @@
+# Secrets & environment files
+.env
+.env.*
+!.env.example
+*.env.local
+backend/**/secrets/
+backend/synapse/data/
+backend/synapse/homeserver.yaml
+backend/coturn/turnserver.conf
+backend/livekit/livekit.yaml
+backend/caddy/Caddyfile
+backend/element-call/config.json
+*.signing.key
+*.pem
+*.key
+*.crt
+backups/
+
+# Dependencies & build output
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/dev-dist/
+*.log
+npm-debug.log*
+yarn-error.log*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

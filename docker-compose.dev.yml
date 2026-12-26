@@ -1,0 +1,49 @@
+# ==============================================================================
+# OUR PRIVATE SPACE — Local Development Docker Compose
+# ==============================================================================
+# Starts PostgreSQL + Matrix Synapse locally on http://localhost:8008 for
+# testing with the Vite dev server (http://localhost:5173).
+# NEVER expose this configuration to the public internet (no TLS).
+# ==============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ops-dev-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-synapse_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-synapse_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+      - ./backend/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-synapse_dev} -d ${POSTGRES_DB:-synapse_dev}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  synapse:
+    image: matrixdotorg/synapse:v1.127.1
+    container_name: ops-dev-synapse
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8008:8008"
+    environment:
+      SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
+      PYTHONPATH: /modules
+      TZ: UTC
+    volumes:
+      - synapse_dev_data:/data
+      - ./backend/synapse/homeserver.yaml:/data/homeserver.yaml:ro
+      - ./backend/synapse/log.config:/data/log.config:ro
+      - ./backend/synapse/two_user_guard.py:/modules/two_user_guard.py:ro
+
+volumes:
+  postgres_dev_data:
+  synapse_dev_data:
